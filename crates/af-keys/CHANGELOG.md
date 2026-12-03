@@ -30,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0](https://github.com/AftermathFinance/aftermath-sdk-rust/compare/af-keys-v0.18.0...af-keys-v0.19.0)
+
+### ⛰️ Features
+
+- [**breaking**] Update Sui SDK to 0.5 - ([d55e550](https://github.com/AftermathFinance/aftermath-sdk-rust/commit/d55e550079c2030cc9a3c0ae4a0052654ec2c90c))
+
+
 ## [0.18.0](https://github.com/AftermathFinance/aftermath-sdk-rust/compare/af-keys-v0.17.0...af-keys-v0.18.0)
 
 ### ⛰️ Features

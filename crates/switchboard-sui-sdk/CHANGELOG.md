@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.32](https://github.com/AftermathFinance/aftermath-sdk-rust/compare/switchboard-sui-sdk-v0.0.31...switchboard-sui-sdk-v0.0.32)
+
+### ⛰️ Features
+
+- [**breaking**] Update Sui SDK to 0.5 - ([d55e550](https://github.com/AftermathFinance/aftermath-sdk-rust/commit/d55e550079c2030cc9a3c0ae4a0052654ec2c90c))
+
+
 ## [0.0.31](https://github.com/AftermathFinance/aftermath-sdk-rust/compare/switchboard-sui-sdk-v0.0.30...switchboard-sui-sdk-v0.0.31)
 
 ### ⚙️ Miscellaneous Tasks

@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1](https://github.com/AftermathFinance/aftermath-sdk-rust/compare/pyth-hermes-client-v0.7.0...pyth-hermes-client-v0.7.1)
+
+### ⚙️ Miscellaneous Tasks
+
+- Fix clippy and unused-dependency warnings - ([7ebfede](https://github.com/AftermathFinance/aftermath-sdk-rust/commit/7ebfede648e95343b63ffd975730c02a7cb9e58e))
+
+
 ## [0.7.0](https://github.com/AftermathFinance/aftermath-sdk-rust/compare/pyth-hermes-client-v0.6.1...pyth-hermes-client-v0.7.0)
 
 ### ⛰️ Features

@@ -30,6 +30,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0](https://github.com/AftermathFinance/aftermath-sdk-rust/compare/sui-jsonrpc-v0.26.0...sui-jsonrpc-v0.27.0)
+
+### ⛰️ Features
+
+- [**breaking**] Update Sui SDK to 0.5 - ([d55e550](https://github.com/AftermathFinance/aftermath-sdk-rust/commit/d55e550079c2030cc9a3c0ae4a0052654ec2c90c))
+
+### ⚙️ Miscellaneous Tasks
+
+- Fix clippy and unused-dependency warnings - ([7ebfede](https://github.com/AftermathFinance/aftermath-sdk-rust/commit/7ebfede648e95343b63ffd975730c02a7cb9e58e))
+
+
 ## [0.26.0](https://github.com/AftermathFinance/aftermath-sdk-rust/compare/sui-jsonrpc-v0.25.1...sui-jsonrpc-v0.26.0)
 
 ### ⛰️ Features
