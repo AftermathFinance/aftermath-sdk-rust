@@ -307,7 +307,7 @@ impl TryFrom<ProgrammableTransaction> for ProgrammableTransactionBuilder {
                     self_.obj(Input::ImmutableOrOwned(object_reference))?;
                 }
                 Shared(shared) => {
-                    self_.obj(Input::Shared(shared.clone()))?;
+                    self_.obj(Input::Shared(shared))?;
                 }
                 Receiving(object_reference) => {
                     self_.obj(Input::Receiving(object_reference))?;

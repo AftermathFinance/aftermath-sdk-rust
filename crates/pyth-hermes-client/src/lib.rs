@@ -47,7 +47,7 @@ impl PythClient {
         Self::new_with_client(Default::default(), url)
     }
 
-    pub fn new_with_client(client: reqwest::Client, url: url::Url) -> Self {
+    pub const fn new_with_client(client: reqwest::Client, url: url::Url) -> Self {
         Self { client, url }
     }
 

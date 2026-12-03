@@ -20,6 +20,9 @@ rustdoc-args = [
   "--generate-link-to-definition",
 ]
 
+[lints]
+workspace = true
+
 [features]
 default = ["rustls-tls"]
 native-tls = ["reqwest/native-tls"]
