@@ -4,9 +4,11 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Error, bail};
+use rand_core::OsRng;
 use serde::{Deserialize, Serialize};
-use sui_crypto::Signer as _;
+use signature::RandomizedSigner as _;
 use sui_crypto::ed25519::Ed25519PrivateKey;
+use sui_crypto::mldsa65::MlDsa65PrivateKey;
 use sui_crypto::secp256k1::Secp256k1PrivateKey;
 use sui_crypto::secp256r1::Secp256r1PrivateKey;
 use sui_crypto::simple::SimpleKeypair;
@@ -78,7 +80,7 @@ impl Keystore {
             aliases
                 .into_iter()
                 .map(|alias| {
-                    let key = PublicKey::from_base64(&alias.public_key_base64)?;
+                    let key = PublicKey::from_flagged_base64(&alias.public_key_base64)?;
                     let address = key.address()?;
                     Ok((address, alias))
                 })
@@ -109,7 +111,8 @@ impl Keystore {
         let Some(key_pair) = self.keys.get(&signer) else {
             bail!("unable to find keypair for signer address {signer}")
         };
-        Ok(key_pair.try_sign(message)?)
+        // ML-DSA-65 draws fresh randomness for each signature. The other schemes ignore the rng.
+        Ok(key_pair.try_sign_with_rng(&mut OsRng, message)?)
     }
     /// Sign the `transaction` for a simple address. Fails if the keystore lacks the private
     /// key for it.
@@ -143,6 +146,7 @@ impl Keystore {
                 MultisigMemberPublicKey::Ed25519(public_key) => public_key.derive_address(),
                 MultisigMemberPublicKey::Secp256k1(public_key) => public_key.derive_address(),
                 MultisigMemberPublicKey::Secp256r1(public_key) => public_key.derive_address(),
+                MultisigMemberPublicKey::MlDsa65(public_key) => public_key.derive_address(),
                 _ => bail!("unsupported public key scheme for multisig member {member:?}"),
             };
             signatures.push(self.sign_message(&message, address)?);
@@ -177,6 +181,9 @@ pub fn member_signature_from_simple(
         SimpleSignature::Secp256r1 { signature, .. } => {
             Ok(MultisigMemberSignature::Secp256r1(signature))
         }
+        SimpleSignature::MlDsa65 { signature, .. } => {
+            Ok(MultisigMemberSignature::MlDsa65(signature))
+        }
         _ => bail!(
             "unsupported signature scheme for multisig: {}",
             signature.scheme().name(),
@@ -197,6 +204,8 @@ pub fn keypair_from_base64(base64: &str) -> Result<SimpleKeypair, Error> {
         SignatureScheme::Ed25519 => SimpleKeypair::from(Ed25519PrivateKey::new(key)),
         SignatureScheme::Secp256k1 => SimpleKeypair::from(Secp256k1PrivateKey::new(key)?),
         SignatureScheme::Secp256r1 => SimpleKeypair::from(Secp256r1PrivateKey::new(key)),
+        // The 32 bytes are the FIPS 204 seed that key generation expands into the key pair.
+        SignatureScheme::MlDsa65 => SimpleKeypair::from(MlDsa65PrivateKey::new(key)),
         _ => {
             bail!(
                 "unsupported signature scheme {} for a base64-encoded private key",
@@ -208,6 +217,14 @@ pub fn keypair_from_base64(base64: &str) -> Result<SimpleKeypair, Error> {
 
 #[cfg(test)]
 mod tests {
+    use base64ct::{Base64, Encoding as _};
+    use sui_crypto::Verifier as _;
+    use sui_crypto::multisig::MultisigVerifier;
+    use sui_crypto::simple::SimpleVerifier;
+    use sui_sdk_types::{
+        GasPayment, MultisigMember, ProgrammableTransaction, TransactionExpiration, TransactionKind,
+    };
+
     use super::*;
 
     const TESTING_PRIVATE_KEYS: [&str; 13] = [
@@ -257,6 +274,145 @@ mod tests {
         "0x3fa7feadd12495a52edc6228cdc1447a8930824dd0fc44eca5909263ec4aa211",
         "0xe0d6507e453e43b6e71400083ef56b658c04de4ab49344d9ceb16f8275845231",
     ];
+
+    // Seed `[2; 32]`. The address is Sui's golden for that seed; sui-sdk-types pins the same one.
+    const MLDSA65_PRIVATE_KEY: &str = "BwICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC";
+    const MLDSA65_ADDRESS: &str =
+        "0xa44576e02f83a9e1bddac6fd742a77931d1689d9a61122eb3125dee425f6dd36";
+
+    fn write_keystore(entries: &[&str]) -> Result<(tempfile::TempDir, PathBuf), Error> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("sui.keystore");
+        std::fs::write(&path, serde_json::to_vec(entries)?)?;
+        Ok((dir, path))
+    }
+
+    fn dummy_tx(sender: Address) -> Transaction {
+        Transaction {
+            kind: TransactionKind::ProgrammableTransaction(ProgrammableTransaction {
+                inputs: vec![],
+                commands: vec![],
+            }),
+            sender,
+            gas_payment: GasPayment {
+                objects: vec![],
+                owner: sender,
+                price: 1_000,
+                budget: 1_000_000,
+            },
+            expiration: TransactionExpiration::None,
+        }
+    }
+
+    #[test]
+    fn mldsa65_keypair_derives_the_sui_golden_address() -> Result<(), Error> {
+        let keypair = keypair_from_base64(MLDSA65_PRIVATE_KEY)?;
+        assert_eq!(keypair.scheme(), SignatureScheme::MlDsa65);
+        assert_eq!(
+            PublicKey::from(keypair.public_key()).address()?,
+            Address::from_hex(MLDSA65_ADDRESS)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn keystore_signs_with_mldsa65_and_classical_keys() -> Result<(), Error> {
+        let (_dir, path) = write_keystore(&[TESTING_PRIVATE_KEYS[0], MLDSA65_PRIVATE_KEY])?;
+        let keystore = Keystore::new(path)?;
+        let message = b"message";
+
+        let mldsa65 = Address::from_hex(MLDSA65_ADDRESS)?;
+        let signature = keystore.sign_message(message, mldsa65)?;
+        assert_eq!(signature.scheme(), SignatureScheme::MlDsa65);
+        assert_eq!(signature.derive_address(), mldsa65);
+        SimpleVerifier.verify(message, &signature)?;
+        // Each ML-DSA-65 signature uses fresh randomness, so a second one differs.
+        let second = keystore.sign_message(message, mldsa65)?;
+        assert_ne!(signature, second);
+        SimpleVerifier.verify(message, &second)?;
+
+        let ed25519 = Address::from_hex(TESTING_ADDRESSES[0])?;
+        let signature = keystore.sign_message(message, ed25519)?;
+        assert_eq!(signature.scheme(), SignatureScheme::Ed25519);
+        assert_eq!(signature, keystore.sign_message(message, ed25519)?);
+        SimpleVerifier.verify(message, &signature)?;
+        Ok(())
+    }
+
+    #[test]
+    fn keystore_signs_a_transaction_with_an_mldsa65_key() -> Result<(), Error> {
+        let (_dir, path) = write_keystore(&[MLDSA65_PRIVATE_KEY])?;
+        let keystore = Keystore::new(path)?;
+        let sender = Address::from_hex(MLDSA65_ADDRESS)?;
+        let transaction = dummy_tx(sender);
+
+        let signature = keystore.sign_tx(&transaction, sender)?;
+        SimpleVerifier.verify(&transaction.signing_digest(), &signature)?;
+        Ok(())
+    }
+
+    #[test]
+    fn multisign_tx_with_an_mldsa65_member() -> Result<(), Error> {
+        let entries = [TESTING_PRIVATE_KEYS[0], MLDSA65_PRIVATE_KEY];
+        let (_dir, path) = write_keystore(&entries)?;
+        let keystore = Keystore::new(path)?;
+        let members = entries
+            .iter()
+            .map(|entry| {
+                Ok(MultisigMember::new(
+                    keypair_from_base64(entry)?.public_key(),
+                    1,
+                ))
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        let committee = MultisigCommittee::new(members, 2);
+        let transaction = dummy_tx(committee.derive_address());
+
+        let signature = keystore.multisign_tx(&transaction, committee, &[0, 1])?;
+        MultisigVerifier::new().verify(&transaction.signing_digest(), &signature)?;
+        Ok(())
+    }
+
+    #[test]
+    fn keystore_reads_sui_cli_aliases_for_an_mldsa65_key() -> Result<(), Error> {
+        let (_dir, path) = write_keystore(&[MLDSA65_PRIVATE_KEY, TESTING_PRIVATE_KEYS[0]])?;
+        // The Sui CLI writes each alias's public key as `flag || key bytes`.
+        let MultisigMemberPublicKey::MlDsa65(public_key) =
+            keypair_from_base64(MLDSA65_PRIVATE_KEY)?.public_key()
+        else {
+            bail!("expected an ML-DSA-65 public key");
+        };
+        let mut flagged = vec![SignatureScheme::MlDsa65.to_u8()];
+        flagged.extend_from_slice(public_key.as_ref().as_ref());
+        let aliases = serde_json::json!([
+            { "alias": "post-quantum", "public_key_base64": Base64::encode_string(&flagged) },
+            { "alias": "classical", "public_key_base64": TESTING_PUBLIC_KEYS[0] },
+        ]);
+        std::fs::write(
+            path.with_extension("aliases"),
+            serde_json::to_vec(&aliases)?,
+        )?;
+
+        let keystore = Keystore::new(path)?;
+        let alias_of = |address: &str| -> Result<String, Error> {
+            let alias = keystore.aliases().get(&Address::from_hex(address)?);
+            Ok(alias.context("alias is missing")?.alias.clone())
+        };
+        assert_eq!(alias_of(MLDSA65_ADDRESS)?, "post-quantum");
+        assert_eq!(alias_of(TESTING_ADDRESSES[0])?, "classical");
+        Ok(())
+    }
+
+    #[test]
+    fn flagged_and_bcs_public_keys_agree_for_classical_schemes() -> Result<(), Error> {
+        for encoded in TESTING_PUBLIC_KEYS {
+            assert_eq!(
+                PublicKey::from_flagged_base64(encoded)?,
+                PublicKey::from_base64(encoded)?
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn test_keypair_from_base64_and_address_from_public_key() -> Result<(), Error> {

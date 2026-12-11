@@ -1,6 +1,11 @@
+use anyhow::Context as _;
+use base64ct::{Base64, Encoding as _};
 use serde::{Deserialize, Serialize};
 use sui_sdk_types::bcs::{FromBcs, ToBcs};
-use sui_sdk_types::{Address, MultisigMemberPublicKey, SimpleSignature, UserSignature};
+use sui_sdk_types::{
+    Address, Ed25519PublicKey, MlDsa65PublicKey, MultisigMemberPublicKey, Secp256k1PublicKey,
+    Secp256r1PublicKey, SignatureScheme, SimpleSignature, UserSignature,
+};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PublicKey(MultisigMemberPublicKey);
@@ -49,6 +54,36 @@ impl TryFrom<&UserSignature> for PublicKey {
 impl PublicKey {
     pub fn from_base64(base64: &str) -> Result<Self, anyhow::Error> {
         let pk = MultisigMemberPublicKey::from_bcs_base64(base64)?;
+        Ok(Self(pk))
+    }
+    /// Decodes the Sui CLI's public key encoding: base64 of `flag || key bytes`.
+    ///
+    /// `sui.aliases` stores keys this way. For Ed25519, Secp256k1 and Secp256r1 these bytes equal
+    /// the BCS encoding [`Self::from_base64`] reads. For ML-DSA-65 they differ: the flag is `0x07`
+    /// and the BCS variant index is 5.
+    pub fn from_flagged_base64(base64: &str) -> Result<Self, anyhow::Error> {
+        let bytes = Base64::decode_vec(base64)
+            .map_err(|err| anyhow::anyhow!("public key is not valid base64: {err}"))?;
+        let (flag, key) = bytes.split_first().context("public key is empty")?;
+        let scheme = SignatureScheme::from_byte(*flag).map_err(|err| anyhow::anyhow!(err))?;
+        let pk = match scheme {
+            SignatureScheme::Ed25519 => {
+                MultisigMemberPublicKey::Ed25519(Ed25519PublicKey::from_bytes(key)?)
+            }
+            SignatureScheme::Secp256k1 => {
+                MultisigMemberPublicKey::Secp256k1(Secp256k1PublicKey::from_bytes(key)?)
+            }
+            SignatureScheme::Secp256r1 => {
+                MultisigMemberPublicKey::Secp256r1(Secp256r1PublicKey::from_bytes(key)?)
+            }
+            SignatureScheme::MlDsa65 => {
+                MultisigMemberPublicKey::MlDsa65(Box::new(MlDsa65PublicKey::from_bytes(key)?))
+            }
+            _ => anyhow::bail!(
+                "unsupported signature scheme {} for a flagged public key",
+                scheme.name(),
+            ),
+        };
         Ok(Self(pk))
     }
     pub fn to_base64(&self) -> String {
