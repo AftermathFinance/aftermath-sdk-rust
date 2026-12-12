@@ -30,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.1](https://github.com/AftermathFinance/aftermath-sdk-rust/compare/af-keys-v0.19.0...af-keys-v0.19.1)
+
+### ⛰️ Features
+
+- *(af-keys)* Load and sign with ML-DSA-65 keys - ([3e3546f](https://github.com/AftermathFinance/aftermath-sdk-rust/commit/3e3546f325232f915b8f554bcec2f032f36a1ad2))
+
+
 ## [0.19.0](https://github.com/AftermathFinance/aftermath-sdk-rust/compare/af-keys-v0.18.0...af-keys-v0.19.0)
 
 ### ⛰️ Features
