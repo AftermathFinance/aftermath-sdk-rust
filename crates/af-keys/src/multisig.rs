@@ -58,22 +58,6 @@ pub fn signed_transaction(
     })
 }
 
-/// Address aliases that sign in place of a transaction's sender and gas owner.
-///
-/// An address can list other addresses in its `sui::address_alias` set, and Sui accepts a
-/// signature from any of them on a transaction that names the address as sender or gas owner.
-/// `None` means the role's own address signs.
-///
-/// Do not confuse it with the keystore's [`Alias`](crate::Alias), a local nickname for a key.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AliasSigners {
-    /// Signs for [`Transaction::sender`].
-    pub sender: Option<Address>,
-    /// Signs for the gas owner. [`signatures_with_aliases`] ignores it when the sender owns the
-    /// gas inputs.
-    pub sponsor: Option<Address>,
-}
-
 /// Computes the required signatures for a transaction's data.
 ///
 /// [`Transaction`] has a sender and a sponsor (which may be equal to sender), which are
@@ -102,30 +86,39 @@ pub fn signatures(
         transaction,
         multisig_sender,
         multisig_sponsor,
-        AliasSigners::default(),
+        None,
+        None,
         keystore,
     )
 }
 
-/// Like [`signatures`], but each role with an alias in `aliases` signs with the alias's key.
+/// Like [`signatures`], but a role with an address alias signs with the alias's key.
 ///
-/// The function trusts `aliases`. Sui rejects the transaction when the sender's or gas owner's
+/// An address can list other addresses in its `sui::address_alias` set, and Sui accepts a
+/// signature from any of them on a transaction that names the address as sender or gas owner.
+/// `sender_alias` signs in place of the sender and `sponsor_alias` in place of the gas owner.
+/// `None` means the role's own address signs. Do not confuse these with the keystore's
+/// [`Alias`](crate::Alias), a local nickname for a key.
+///
+/// The function trusts both aliases. Sui rejects the transaction when the sender's or gas owner's
 /// alias set lacks the alias that signed.
 ///
 /// A multisig intent for an aliased role must describe the alias: the committee's address has to
 /// equal the alias.
 ///
 /// Returns one signature when the sender owns the gas inputs and two otherwise, even when one
-/// key signs for both roles, because Sui counts one signature per required signer.
+/// key signs for both roles, because Sui counts one signature per required signer. With the
+/// sender owning the gas inputs, the function ignores `sponsor_alias`.
 pub fn signatures_with_aliases(
     transaction: &Transaction,
     multisig_sender: Option<MultisigIntent>,
     multisig_sponsor: Option<MultisigIntent>,
-    aliases: AliasSigners,
+    sender_alias: Option<Address>,
+    sponsor_alias: Option<Address>,
     keystore: &Keystore,
 ) -> Result<Vec<UserSignature>, Error> {
     let sender = transaction.sender;
-    let sender_signer = aliases.sender.unwrap_or(sender);
+    let sender_signer = sender_alias.unwrap_or(sender);
     let sender_signature = sign_for_address(transaction, sender_signer, multisig_sender, keystore)
         .with_context(|| signing_context("sender", sender, sender_signer))?;
     let mut signatures = vec![sender_signature];
@@ -135,11 +128,11 @@ pub fn signatures_with_aliases(
         if multisig_sponsor.is_some() {
             log::warn!("Ignoring multisig_sponsor since sender owns the gas inputs");
         };
-        if aliases.sponsor.is_some() {
+        if sponsor_alias.is_some() {
             log::warn!("Ignoring the sponsor's address alias since sender owns the gas inputs");
         };
     } else {
-        let sponsor_signer = aliases.sponsor.unwrap_or(sponsor);
+        let sponsor_signer = sponsor_alias.unwrap_or(sponsor);
         signatures.push(
             sign_for_address(transaction, sponsor_signer, multisig_sponsor, keystore)
                 .with_context(|| signing_context("sponsor", sponsor, sponsor_signer))?,
@@ -218,12 +211,9 @@ mod tests {
         let keystore = Keystore::new(path)?;
         let alias = Address::from_hex(MLDSA65_ADDRESS)?;
         let transaction = dummy_tx(address(0)?);
-        let aliases = AliasSigners {
-            sender: Some(alias),
-            sponsor: None,
-        };
 
-        let signed = signatures_with_aliases(&transaction, None, None, aliases, &keystore)?;
+        let signed =
+            signatures_with_aliases(&transaction, None, None, Some(alias), None, &keystore)?;
 
         assert_eq!(signed.len(), 1);
         assert_eq!(verified_signer(&transaction, &signed[0])?, alias);
@@ -236,12 +226,9 @@ mod tests {
         let keystore = Keystore::new(path)?;
         let (sender, alias) = (address(0)?, address(2)?);
         let transaction = sponsored_tx(sender, address(1)?);
-        let aliases = AliasSigners {
-            sender: None,
-            sponsor: Some(alias),
-        };
 
-        let signed = signatures_with_aliases(&transaction, None, None, aliases, &keystore)?;
+        let signed =
+            signatures_with_aliases(&transaction, None, None, None, Some(alias), &keystore)?;
 
         assert_eq!(signed.len(), 2);
         assert_eq!(verified_signer(&transaction, &signed[0])?, sender);
@@ -255,12 +242,15 @@ mod tests {
         let keystore = Keystore::new(path)?;
         let alias = Address::from_hex(MLDSA65_ADDRESS)?;
         let transaction = sponsored_tx(address(0)?, address(1)?);
-        let aliases = AliasSigners {
-            sender: Some(alias),
-            sponsor: Some(alias),
-        };
 
-        let signed = signatures_with_aliases(&transaction, None, None, aliases, &keystore)?;
+        let signed = signatures_with_aliases(
+            &transaction,
+            None,
+            None,
+            Some(alias),
+            Some(alias),
+            &keystore,
+        )?;
 
         assert_eq!(signed.len(), 2, "Sui wants one signature per signer");
         assert_eq!(verified_signer(&transaction, &signed[0])?, alias);
@@ -274,13 +264,17 @@ mod tests {
         let keystore = Keystore::new(path)?;
         let sender = address(0)?;
         let transaction = dummy_tx(sender);
-        // No key for this alias: signing with it would fail.
-        let aliases = AliasSigners {
-            sender: None,
-            sponsor: Some(address(3)?),
-        };
+        // The keystore has no key for this alias, so signing with it would fail.
+        let unused_alias = address(3)?;
 
-        let signed = signatures_with_aliases(&transaction, None, None, aliases, &keystore)?;
+        let signed = signatures_with_aliases(
+            &transaction,
+            None,
+            None,
+            None,
+            Some(unused_alias),
+            &keystore,
+        )?;
 
         assert_eq!(signed.len(), 1);
         assert_eq!(verified_signer(&transaction, &signed[0])?, sender);
@@ -296,11 +290,7 @@ mod tests {
         let (sender, sponsor, alias) = (address(0)?, address(1)?, address(3)?);
         let transaction = sponsored_tx(sender, sponsor);
 
-        let aliases = AliasSigners {
-            sender: Some(alias),
-            sponsor: None,
-        };
-        let error = signatures_with_aliases(&transaction, None, None, aliases, &keystore)
+        let error = signatures_with_aliases(&transaction, None, None, Some(alias), None, &keystore)
             .expect_err("no key for the sender's alias");
         let error = format!("{error:#}");
         assert!(
@@ -311,11 +301,7 @@ mod tests {
         );
         assert!(error.contains("unable to find keypair"), "{error}");
 
-        let aliases = AliasSigners {
-            sender: None,
-            sponsor: Some(alias),
-        };
-        let error = signatures_with_aliases(&transaction, None, None, aliases, &keystore)
+        let error = signatures_with_aliases(&transaction, None, None, None, Some(alias), &keystore)
             .expect_err("no key for the sponsor's alias");
         assert!(
             format!("{error:#}").contains(&format!(
@@ -341,17 +327,21 @@ mod tests {
             })
             .collect::<Result<Vec<_>, Error>>()?;
         let committee = MultisigCommittee::new(members, 2);
-        let aliases = AliasSigners {
-            sender: Some(committee.derive_address()),
-            sponsor: None,
-        };
+        let alias = committee.derive_address();
         let transaction = dummy_tx(address(3)?);
         let intent = MultisigIntent {
             committee,
             signers: vec![0, 1],
         };
 
-        let signed = signatures_with_aliases(&transaction, Some(intent), None, aliases, &keystore)?;
+        let signed = signatures_with_aliases(
+            &transaction,
+            Some(intent),
+            None,
+            Some(alias),
+            None,
+            &keystore,
+        )?;
 
         let [UserSignature::Multisig(multisig)] = signed.as_slice() else {
             anyhow::bail!("expected one multisig signature, got {signed:?}");
