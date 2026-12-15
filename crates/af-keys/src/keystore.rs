@@ -216,7 +216,7 @@ pub fn keypair_from_base64(base64: &str) -> Result<SimpleKeypair, Error> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use base64ct::{Base64, Encoding as _};
     use sui_crypto::Verifier as _;
     use sui_crypto::multisig::MultisigVerifier;
@@ -227,7 +227,7 @@ mod tests {
 
     use super::*;
 
-    const TESTING_PRIVATE_KEYS: [&str; 13] = [
+    pub(crate) const TESTING_PRIVATE_KEYS: [&str; 13] = [
         "AI1TKQ0qPLor32rdLOZiN0/J4qNPyypesT1eE+R/wSCB",
         "AFHMjegm2IwuiLemXb6o7XvuDL7xn1JTHc66CZefYY+B",
         "APhbsR3gpjBIRvZm5ZwMZhncejgYH/hGa6wHVtaTat22",
@@ -259,7 +259,7 @@ mod tests {
         "AQIu5EC7mUXcgF3oVvqIuCzbp562mUtBqQ/sG+tUqo5KVQ==",
     ];
 
-    const TESTING_ADDRESSES: [&str; 13] = [
+    pub(crate) const TESTING_ADDRESSES: [&str; 13] = [
         "0x02ef3105413b0bd2ea2f1eee19df48ef4b873694e75b36eaa81c1d1e7d9cf13c",
         "0x2d78d396d59080e2ee66d73cb09ce28b70708b0672c390bcb68cff529e298964",
         "0x43bb1276973beb02c31854145b5c726715c27d8cd49c99534b504ef49951b5fa",
@@ -276,18 +276,18 @@ mod tests {
     ];
 
     // Seed `[2; 32]`. The address is Sui's golden for that seed; sui-sdk-types pins the same one.
-    const MLDSA65_PRIVATE_KEY: &str = "BwICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC";
-    const MLDSA65_ADDRESS: &str =
+    pub(crate) const MLDSA65_PRIVATE_KEY: &str = "BwICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC";
+    pub(crate) const MLDSA65_ADDRESS: &str =
         "0xa44576e02f83a9e1bddac6fd742a77931d1689d9a61122eb3125dee425f6dd36";
 
-    fn write_keystore(entries: &[&str]) -> Result<(tempfile::TempDir, PathBuf), Error> {
+    pub(crate) fn write_keystore(entries: &[&str]) -> Result<(tempfile::TempDir, PathBuf), Error> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("sui.keystore");
         std::fs::write(&path, serde_json::to_vec(entries)?)?;
         Ok((dir, path))
     }
 
-    fn dummy_tx(sender: Address) -> Transaction {
+    pub(crate) fn dummy_tx(sender: Address) -> Transaction {
         Transaction {
             kind: TransactionKind::ProgrammableTransaction(ProgrammableTransaction {
                 inputs: vec![],
