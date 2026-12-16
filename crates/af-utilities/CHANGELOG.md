@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.1](https://github.com/AftermathFinance/aftermath-sdk-rust/compare/af-utilities-v0.17.0...af-utilities-v0.17.1)
+
+### 🐛 Bug Fixes
+
+- *(af-utilities)* Handle extreme exponents in fixed-point parsing - ([9000c83](https://github.com/AftermathFinance/aftermath-sdk-rust/commit/9000c83a52676827e955a182ff63739dc8121fb1))
+
+
 ## [0.17.0](https://github.com/AftermathFinance/aftermath-sdk-rust/compare/af-utilities-v0.16.1...af-utilities-v0.17.0)
 
 ### ⛰️ Features
