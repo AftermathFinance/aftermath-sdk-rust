@@ -22,6 +22,7 @@ use crate::types::onchain::max_i256;
 
 const IFIXED_SCALE: i64 = 18;
 const RADIX: u32 = 10;
+const MAX_U256_DIGITS: usize = 78;
 
 #[derive(thiserror::Error, Debug)]
 #[error("Parsing string '{string}': {error}")]
@@ -38,78 +39,89 @@ pub(crate) fn ifixed_from_str(s: &str) -> Result<IFixed, Error> {
 }
 
 fn convert(s: &str) -> Result<IFixed, String> {
-    use std::str::FromStr as _;
-
-    let exp_separator: &[_] = &['e', 'E'];
-
-    // split slice into base and exponent parts
-    let (base_part, exponent_value) = match s.find(exp_separator) {
-        // exponent defaults to 0 if (e|E) not found
+    let (base, exponent) = match s.split_once(['e', 'E']) {
+        Some((base, exp)) => (
+            base,
+            exp.parse::<i128>()
+                .map_err(|e| format!("Couldn't convert exponent to i128: {e:?}"))?,
+        ),
         None => (s, 0),
-
-        // split and parse exponent field
-        Some(loc) => {
-            // slice up to `loc` and 1 after to skip the 'e' char
-            let (base, e_exp) = s.split_at(loc);
-            (
-                base,
-                i128::from_str(&e_exp[1..])
-                    .map_err(|e| format!("Couldn't convert exponent to i128: {e:?}"))?,
-            )
-        }
     };
-
-    if base_part.is_empty() {
+    if base.is_empty() {
         return Err("Missing base part of the number".into());
     }
 
-    let mut digit_buffer = String::new();
-
-    let last_digit_loc = base_part.len() - 1;
-
-    // split decimal into a digit string and decimal-point offset
-    let (digits, decimal_offset) = match base_part.find('.') {
-        // No dot! pass directly to BigInt
-        None => (base_part, 0),
-        // dot at last digit, pass all preceding digits to BigInt
-        Some(loc) if loc == last_digit_loc => (&base_part[..last_digit_loc], 0),
-        // decimal point found - necessary copy into new string buffer
-        Some(loc) => {
-            // split into leading and trailing digits
-            let (lead, trail) = (&base_part[..loc], &base_part[loc + 1..]);
-
-            digit_buffer.reserve(lead.len() + trail.len());
-            // copy all leading characters into 'digits' string
-            digit_buffer.push_str(lead);
-            // copy all trailing characters after '.' into the digits string
-            digit_buffer.push_str(trail);
-
-            // count number of trailing digits
-            let trail_digits = trail.chars().filter(|c| *c != '_').count();
-
-            (digit_buffer.as_str(), trail_digits as i128)
-        }
-    };
-
-    // Calculate scale by subtracing the parsed exponential
-    // value from the number of decimal digits.
+    let (integer, fraction) = base.split_once('.').unwrap_or((base, ""));
+    let decimal_offset = fraction.chars().filter(|&c| c != '_').count() as i128;
     let scale = decimal_offset
-        .checked_sub(exponent_value)
+        .checked_sub(exponent)
         .and_then(|scale| i64::try_from(scale).ok())
         .ok_or_else(|| format!("Exponent overflow when parsing '{}'", s))?;
 
-    let digits = if scale < IFIXED_SCALE {
-        // If the scale is smaller than IFixed's, then we need more 0s for the underlying u256
-        digits.to_owned()
-            + &String::from_utf8(vec![b'0'; (IFIXED_SCALE - scale) as usize])
-                .expect("0s are valid utf8")
+    // abs_diff also handles i64::MIN. A shift wider than usize exceeds
+    // both the input length and the maximum amount of padding.
+    let shift = usize::try_from(scale.abs_diff(IFIXED_SCALE)).unwrap_or(usize::MAX);
+    // The two parts are disjoint slices of base. As before, truncate
+    // bytes after removing the dot, then interpret the leading sign.
+    let (integer, fraction) = (integer.as_bytes(), fraction.as_bytes());
+    let digit_count = integer.len() + fraction.len();
+    let (keep, padding) = if scale > IFIXED_SCALE {
+        let Some(keep) = digit_count.checked_sub(shift) else {
+            // Previously this underflowed. Only extend truncation to zero
+            // for actual numbers, not arbitrary text with a tiny exponent.
+            let mut magnitude = integer.iter().chain(fraction).copied().peekable();
+            magnitude.next_if_eq(&b'-');
+            if magnitude.peek().is_none() || !magnitude.all(|b| b.is_ascii_digit()) {
+                return Err("Invalid decimal digits".into());
+            }
+            return Ok(IFixed::zero());
+        };
+        (keep, 0)
     } else {
-        // In this case, the number has more decimals than IFixed supports, so we truncate.
-        digits[0..(digits.len() - (scale - IFIXED_SCALE) as usize)].to_owned()
+        (digit_count, shift)
     };
-    let is_neg = digits.starts_with('-');
+    // Keep the first `keep` bytes of `integer ‖ fraction` without joining them.
+    let (integer, fraction) = match integer.split_at_checked(keep) {
+        // The kept bytes end inside the integer part: drop the whole fraction.
+        Some((kept, _)) => (kept, &b""[..]),
+        // The kept bytes reach into the fraction; `keep <= digit_count` keeps
+        // this slice in bounds.
+        None => (integer, &fraction[..keep - integer.len()]),
+    };
+    // A leading '-' of the kept bytes makes the number negative, as the old
+    // `digits.starts_with('-')` did after truncation.
+    let (is_neg, integer, mut fraction) = match (integer, fraction) {
+        // The usual case: the integer part starts with the sign.
+        ([b'-', rest @ ..], fraction) => (true, rest, fraction),
+        // Empty integer part and the sign right after the dot, e.g. ".-5",
+        // which 0.17.0 parses as -0.05.
+        ([], [b'-', rest @ ..]) => (true, &b""[..], rest),
+        // No leading sign. A '-' anywhere else stays in the digits and makes
+        // `U256::from_str_radix` fail, as before.
+        (integer, fraction) => (false, integer, fraction),
+    };
 
-    let u256_str = if is_neg { &digits[1..] } else { &digits };
+    // Skip insignificant zeroes before enforcing the u256 digit budget.
+    // The fixed buffer also bounds the work for any amount of padding.
+    let integer = trim_leading_zeros(integer);
+    if integer.is_empty() {
+        fraction = trim_leading_zeros(fraction)
+    };
+    let len = integer.len() + fraction.len();
+    if len > MAX_U256_DIGITS {
+        return Err("Too many digits for u256".into());
+    }
+    if len == 0 {
+        return Ok(IFixed::zero());
+    }
+    let mut buffer = [b'0'; MAX_U256_DIGITS];
+    buffer[..integer.len()].copy_from_slice(integer);
+    buffer[integer.len()..len].copy_from_slice(fraction);
+    let padded = buffer
+        .get(..len.saturating_add(padding))
+        .ok_or("Too many digits for u256")?;
+    // Truncation can split a non-ASCII character in malformed input.
+    let u256_str = std::str::from_utf8(padded).map_err(|_| "Invalid decimal digits")?;
     let inner =
         U256::from_str_radix(u256_str, RADIX).map_err(|e| format!("Parsing inner u256: {e:?}"))?;
 
@@ -121,12 +133,74 @@ fn convert(s: &str) -> Result<IFixed, String> {
     Ok(if is_neg { -unsigned } else { unsigned })
 }
 
+fn trim_leading_zeros(digits: &[u8]) -> &[u8] {
+    let start = digits
+        .iter()
+        .position(|&b| b != b'0')
+        .unwrap_or(digits.len());
+    &digits[start..]
+}
+
 #[cfg(test)]
 mod tests {
     use bigdecimal::BigDecimal;
 
     use super::*;
     use crate::types::Fixed;
+
+    #[test]
+    fn padding_is_bounded_before_expansion() {
+        for input in [
+            "1e1000000000000",
+            "1e1000000000",
+            "-1.5E+1000000000",
+            "1e4294967296", // The old parser wrapped the padding on 32-bit targets and returned 1.
+            "1e9223372036854775807",
+            "1e9223372036854775808", // scale is i64::MIN
+            "1e9223372036854775809",
+            "1e-9223372036854775808",
+            "1e170141183460469231731687303715884105727",
+            "1e-170141183460469231731687303715884105728",
+            "1e170141183460469231731687303715884105728",
+        ] {
+            assert!(input.parse::<IFixed>().is_err(), "{input}");
+            assert!(input.parse::<Fixed>().is_err(), "{input}");
+        }
+        assert!(ifixed_from_str("5e58").is_ok());
+        assert!(ifixed_from_str("6e58").is_err()); // 77 digits, outside signed range
+        assert!(ifixed_from_str("1e59").is_err()); // 78 digits, fits u256 but not i256
+        assert!(ifixed_from_str("1e60").is_err()); // 79 digits
+        assert_eq!(
+            ifixed_from_str(&format!("-{}5e58", "0".repeat(100))).unwrap(),
+            ifixed_from_str("-5e58").unwrap()
+        );
+        assert_eq!(ifixed_from_str("-0.00e1000000000").unwrap(), IFixed::zero());
+    }
+
+    #[test]
+    fn truncation_toward_zero_matches_plain_decimals() {
+        let tiny = ifixed_from_str("0.0000000000000000001").unwrap();
+        assert_eq!(tiny, IFixed::zero());
+        for input in [
+            "1e-19",
+            "1e-100",
+            "1.5e-100",
+            "-1e-100",
+            "-.5e-18",
+            "1.e-19",
+            "1e-4294967314", // The old parser wrapped the shift on 32-bit targets and returned 1e-18.
+            "1e-9223372036854775807",
+        ] {
+            assert_eq!(ifixed_from_str(input).unwrap(), tiny, "{input}");
+        }
+        for input in ["1e-18", "19e-19", ".19E-17", "0.0000000000000000019"] {
+            assert_eq!(ifixed_from_str(input).unwrap().into_inner(), I256::from(1));
+            assert_eq!(
+                ifixed_from_str(&format!("-{input}")).unwrap().into_inner(),
+                I256::from(-1)
+            );
+        }
+    }
 
     impl IFixed {
         fn from_f64_faulty(value: f64) -> Self {
