@@ -30,6 +30,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.2](https://github.com/AftermathFinance/aftermath-sdk-rust/compare/af-keys-v0.19.1...af-keys-v0.19.2)
+
+### ⛰️ Features
+
+- *(af-keys)* Allow signing a transaction with address aliases - ([661ae73](https://github.com/AftermathFinance/aftermath-sdk-rust/commit/661ae73f142631f96a4e987f87ca7cbb2125c761))
+
+### 🚜 Refactor
+
+- *(af-keys)* Take the address aliases as two arguments - ([d8a2139](https://github.com/AftermathFinance/aftermath-sdk-rust/commit/d8a213916ae10f3fd4be3c484e6fa5db04c8c485))
+- *(af-keys)* Trim the address alias docs and tests - ([3961247](https://github.com/AftermathFinance/aftermath-sdk-rust/commit/39612474fe8e7d9d6cb279af83939bc33ed4ba59))
+
+
 ## [0.19.1](https://github.com/AftermathFinance/aftermath-sdk-rust/compare/af-keys-v0.19.0...af-keys-v0.19.1)
 
 ### ⛰️ Features
