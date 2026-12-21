@@ -51,7 +51,7 @@ bcs              = { version = "0.1" }
 derive_more      = { version = "2", features = ["display"] }
 extension-traits = "2"
 futures          = { version = "0.3" }
-itertools        = { version = "0.15" }
+itertools        = { version = "0.16" }
 tap              = "1"
 thiserror        = "2"
 trait-variant    = "0.1"
